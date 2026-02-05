@@ -2,7 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { GranolaAPI } from "./granola-api.js";
+import { GranolaAPI, GranolaDocument } from "./granola-api.js";
 
 const api = new GranolaAPI();
 
@@ -11,21 +11,38 @@ const server = new McpServer({
   version: "1.0.0",
 });
 
+function formatDocumentSummary(doc: GranolaDocument) {
+  const event = doc.google_calendar_event;
+  const people = doc.people;
+
+  const attendees = event?.attendees
+    ?.filter((a) => !a.self)
+    ?.map((a) => a.displayName || a.email)
+    ?? [];
+
+  return {
+    id: doc.id,
+    title: doc.title,
+    created_at: doc.created_at,
+    start_time: event?.start?.dateTime ?? null,
+    end_time: event?.end?.dateTime ?? null,
+    attendees,
+    summary: doc.summary ?? null,
+    valid_meeting: doc.valid_meeting ?? null,
+  };
+}
+
 // Tool: Get recent documents
 server.tool(
   "get_recent_documents",
-  "Get a list of recent Granola meeting documents",
+  "Get a list of recent Granola meeting documents with call metadata (attendees, times, summary)",
   {
     limit: z.number().optional().describe("Number of documents to fetch (default: 20)"),
   },
   async ({ limit = 20 }) => {
     try {
       const documents = await api.getRecentDocuments(limit);
-      const summary = documents.map((doc) => ({
-        id: doc.id,
-        title: doc.title,
-        created_at: doc.created_at,
-      }));
+      const summary = documents.map(formatDocumentSummary);
       return {
         content: [
           {
@@ -124,11 +141,7 @@ server.tool(
   async ({ query, limit = 20 }) => {
     try {
       const documents = await api.searchDocuments(query, limit);
-      const summary = documents.map((doc) => ({
-        id: doc.id,
-        title: doc.title,
-        created_at: doc.created_at,
-      }));
+      const summary = documents.map(formatDocumentSummary);
       return {
         content: [
           {

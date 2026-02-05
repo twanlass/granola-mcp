@@ -10,7 +10,40 @@ interface GranolaConfig {
   workos_tokens: string;
 }
 
-interface GranolaDocument {
+interface CalendarAttendee {
+  email: string;
+  responseStatus?: string;
+  displayName?: string;
+  self?: boolean;
+}
+
+interface GoogleCalendarEvent {
+  id?: string;
+  summary?: string;
+  start?: { dateTime?: string; timeZone?: string };
+  end?: { dateTime?: string; timeZone?: string };
+  attendees?: CalendarAttendee[];
+}
+
+interface PersonDetails {
+  name?: string;
+  email?: string;
+  details?: {
+    person?: {
+      name?: { fullName?: string };
+      employment?: { name?: string; title?: string };
+      linkedin?: { handle?: string };
+    };
+  };
+}
+
+interface PeopleData {
+  title?: string;
+  creator?: PersonDetails;
+  participants?: PersonDetails[];
+}
+
+export interface GranolaDocument {
   id: string;
   title: string;
   created_at: string;
@@ -22,6 +55,13 @@ interface GranolaDocument {
   notes_plain?: string;
   content?: string;
   raw_transcript?: string;
+  google_calendar_event?: GoogleCalendarEvent;
+  people?: PeopleData;
+  summary?: string;
+  overview?: string;
+  chapters?: unknown;
+  valid_meeting?: boolean;
+  status?: string;
 }
 
 interface ProseMirrorNode {
@@ -118,68 +158,64 @@ export class GranolaAPI {
     return response.docs || [];
   }
 
+  async getDocument(documentId: string): Promise<GranolaDocument | null> {
+    const documents = await this.getRecentDocuments(100);
+    return documents.find((d) => d.id === documentId) || null;
+  }
+
   async getDocumentTranscript(documentId: string): Promise<string | null> {
-    try {
-      const segments = await this.makeRequest<TranscriptSegment[]>(
-        "https://api.granola.ai/v1/get-document-transcript",
-        {
-          document_id: documentId,
-        }
-      );
-
-      if (!segments || !Array.isArray(segments) || segments.length === 0) {
-        return null;
+    const segments = await this.makeRequest<TranscriptSegment[]>(
+      "https://api.granola.ai/v1/get-document-transcript",
+      {
+        document_id: documentId,
       }
+    );
 
-      const formattedTranscript = segments.map((segment) => {
-        if (segment.source === "microphone") {
-          return `**Me:** ${segment.text}`;
-        } else if (segment.source === "system") {
-          return `**System:** ${segment.text}`;
-        }
-        return segment.text;
-      });
-
-      return formattedTranscript.join("\n\n");
-    } catch {
+    if (!segments || !Array.isArray(segments) || segments.length === 0) {
       return null;
     }
+
+    const formattedTranscript = segments.map((segment) => {
+      if (segment.source === "microphone") {
+        return `**Me:** ${segment.text}`;
+      } else if (segment.source === "system") {
+        return `**System:** ${segment.text}`;
+      }
+      return segment.text;
+    });
+
+    return formattedTranscript.join("\n\n");
   }
 
   async getDocumentNotes(documentId: string): Promise<string | null> {
-    try {
-      // Fetch the document to get its notes
-      const documents = await this.getRecentDocuments(100);
-      const doc = documents.find((d) => d.id === documentId);
+    const doc = await this.getDocument(documentId);
 
-      if (!doc) {
-        return null;
-      }
-
-      if (doc.notes_markdown) {
-        return doc.notes_markdown;
-      }
-
-      if (doc.last_viewed_panel?.content) {
-        return this.convertProseMirrorToMarkdown(doc.last_viewed_panel.content);
-      }
-
-      return null;
-    } catch {
+    if (!doc) {
       return null;
     }
+
+    if (doc.notes_markdown) {
+      return doc.notes_markdown;
+    }
+
+    if (doc.last_viewed_panel?.content) {
+      return this.convertProseMirrorToMarkdown(doc.last_viewed_panel.content);
+    }
+
+    return null;
   }
 
   async searchDocuments(
     titlePattern: string,
     limit: number = 20
   ): Promise<GranolaDocument[]> {
-    const documents = await this.getRecentDocuments(limit);
+    // Fetch a large batch to search through, then limit results
+    const documents = await this.getRecentDocuments(100);
     const pattern = titlePattern.toLowerCase();
 
-    return documents.filter((doc) =>
-      doc.title.toLowerCase().includes(pattern)
-    );
+    return documents
+      .filter((doc) => doc.title.toLowerCase().includes(pattern))
+      .slice(0, limit);
   }
 
   convertProseMirrorToMarkdown(pmContent: ProseMirrorNode | null): string {
